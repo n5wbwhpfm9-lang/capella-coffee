@@ -49,8 +49,8 @@ loadMonthlyReport();
 $("bankMonth").value=monthLocal();
 let bankConnected=false,bankBusy=false;
 async function bankStatus(){
- try{const d=await api("bank/status");bankConnected=d.connected;$("bankConnect").disabled=d.connected;$("bankSync").hidden=!d.connected;$("bankDisconnect").hidden=!d.connected;$("bankStatus").textContent=d.connected?"Connected: "+d.label:"No bank connected.";if(d.connected)await bankTransactions()}
- catch(e){$("bankStatus").textContent="Bank setup: "+e.message+" — tap Connect to retry.";$("bankConnect").disabled=false}
+ try{const d=await api("bank/status");bankConnected=d.connected;$("bankConnect").hidden=d.connected;$("bankConnect").disabled=d.connected;$("bankSync").hidden=!d.connected;$("bankDisconnect").hidden=!d.connected;$("bankStatus").textContent=d.connected?"Connected: "+d.label:"No bank connected.";if(d.connected)await bankTransactions()}
+ catch(e){$("bankConnect").hidden=false;$("bankStatus").textContent="Bank setup: "+e.message+" — tap Connect to retry.";$("bankConnect").disabled=false}
 }
 async function bankTransactions(){
  if(!bankConnected||bankBusy)return;
