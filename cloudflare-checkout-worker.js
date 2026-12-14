@@ -163,9 +163,9 @@ async function sendOrderConfirmation(env, orderId) {
  await env.DB.prepare("INSERT OR IGNORE INTO order_confirmation_emails(order_id,resend_email_id) VALUES (?,?)").bind(orderId,result.id||null).run();
 }
 
-// ---- Subscriber self-serve pause (1 or 2 weeks) ----
+// ---- Subscriber self-serve pause (1–4 weeks) ----
 // Flow: /pause asks for the subscriber's email -> we email a signed link (valid 2 hours)
-// -> /pause/manage lists their subscriptions with "Pause 1 week" / "Pause 2 weeks" / "Resume now".
+// -> /pause/manage lists their subscriptions with "Pause 1–4 weeks" / "Resume now".
 // Pausing uses Stripe pause_collection with behavior=void: renewals that fall inside the pause
 // are voided, so no charge, no invoice.paid, and no order lands on the roast list.
 const PAUSE_LINK_TTL = 2 * 3600;
@@ -219,7 +219,7 @@ async function handlePause(request, env, url) {
   const form = request.method==="POST" ? await request.formData() : null;
 
   if (url.pathname==="/pause" && request.method==="GET") {
-    return pausePage("Pause your coffee",`<p>Heading out of town? Pause your subscription for a week or two. Enter the email you used at checkout and we'll send you a secure link.</p>
+    return pausePage("Pause your coffee",`<p>Heading out of town? Pause your subscription for one to four weeks. Enter the email you used at checkout and we'll send you a secure link.</p>
 <form method="post" action="/pause/request"><input type="email" name="email" required autocomplete="email" placeholder="you@example.com" maxlength="200"><button type="submit">Email me a link</button></form>
 <p class="muted">To cancel or update your card, use <a href="https://billing.stripe.com/p/login/4gM5kD4gGbhQg9wfeJdwc00">Manage subscription</a>.</p>`);
   }
@@ -234,7 +234,7 @@ async function handlePause(request, env, url) {
       if (!(await customerSubs(env,c.id)).length) continue;
       const link = url.origin+"/pause/manage?t="+encodeURIComponent(await pauseToken(env,c.id));
       const bucket = Math.floor(Date.now()/600000); // at most one email per customer per 10 minutes
-      const html = `<div style="font-family:Georgia,serif;color:#382318;max-width:520px;margin:auto;padding:24px"><h1 style="font-weight:normal">Pause your Capella coffee</h1><p>Use the button below to pause your subscription for one or two weeks. The link works for 2 hours.</p><p><a href="${escapeHtml(link)}" style="display:inline-block;background:#aa6049;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none">Pause my coffee</a></p><p style="color:#8b6c5c;font-size:14px">Didn't ask for this? You can ignore this email; nothing changes.</p></div>`;
+      const html = `<div style="font-family:Georgia,serif;color:#382318;max-width:520px;margin:auto;padding:24px"><h1 style="font-weight:normal">Pause your Capella coffee</h1><p>Use the button below to pause your subscription for one to four weeks. The link works for 2 hours.</p><p><a href="${escapeHtml(link)}" style="display:inline-block;background:#aa6049;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none">Pause my coffee</a></p><p style="color:#8b6c5c;font-size:14px">Didn't ask for this? You can ignore this email; nothing changes.</p></div>`;
       const r = await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"capella-pause-link-"+c.id+"-"+bucket},body:JSON.stringify({from:"Capella Coffee <orders@copacapella.com>",to:[c.email],reply_to:"hello@copacapella.com",subject:"Your link to pause Capella coffee",html})});
       if (!r.ok && r.status!==409) console.error("Pause link email failed",r.status);
     }
@@ -253,7 +253,7 @@ async function handlePause(request, env, url) {
       const status = resumes ? `<p><strong>Paused</strong> until ${fmtDate(resumes)}. Deliveries resume after that.</p>` : (renewal?`<p class="muted">Next charge ${fmtDate(renewal)}, for the ${fmtFriday(nextRoastFriday(renewal))} roast.</p>`:"");
       const actions = resumes
         ? `<button name="weeks" value="0" class="alt">Resume now</button>`
-        : `<button name="weeks" value="1">Pause 1 week</button><button name="weeks" value="2">Pause 2 weeks</button>`;
+        : `<button name="weeks" value="1">Pause 1 week</button><button name="weeks" value="2">Pause 2 weeks</button><button name="weeks" value="3">Pause 3 weeks</button><button name="weeks" value="4">Pause 4 weeks</button>`;
       return `<div class="sub"><strong>${escapeHtml(describeSub(sub))}</strong>${status}<form method="post" action="/pause/apply"><input type="hidden" name="t" value="${escapeHtml(token)}"><input type="hidden" name="sub" value="${escapeHtml(sub.id)}">${actions}</form></div>`;
     }).join("");
     return pausePage("Pause your coffee",`<p>Any delivery that would be charged during the pause is skipped and not billed. Your subscription picks up again automatically.</p>${cards}`);
@@ -261,7 +261,7 @@ async function handlePause(request, env, url) {
 
   if (url.pathname==="/pause/apply" && request.method==="POST") {
     const subId = String(form.get("sub")||""), weeks = Number(form.get("weeks"));
-    if (![0,1,2].includes(weeks) || !/^sub_[A-Za-z0-9]+$/.test(subId)) return pausePage("Something went wrong","<p>Please go back and try again.</p>",400);
+    if (![0,1,2,3,4].includes(weeks) || !/^sub_[A-Za-z0-9]+$/.test(subId)) return pausePage("Something went wrong","<p>Please go back and try again.</p>",400);
     const sub = await stripeGet("subscriptions/"+encodeURIComponent(subId),env);
     if (sub.customer!==customerId || sub.status!=="active") return pausePage("Something went wrong","<p>We couldn't find that subscription.</p>",404);
     const back = `<p><a href="/pause/manage?t=${encodeURIComponent(token)}">Back to your subscription</a></p>`;
@@ -274,7 +274,7 @@ async function handlePause(request, env, url) {
     const resumesAt = Math.floor(Date.now()/1000) + weeks*7*DAY;
     await stripePost("subscriptions/"+encodeURIComponent(subId),{"pause_collection[behavior]":"void","pause_collection[resumes_at]":String(resumesAt),"metadata[paused_by]":"customer"},env);
     await env.DB.prepare("INSERT INTO subscription_pauses (stripe_subscription_id,customer_email,weeks,resumes_at) VALUES (?,?,?,?)").bind(subId,customer.email||null,weeks,new Date(resumesAt*1000).toISOString()).run().catch(e=>console.error("pause log",e));
-    return pausePage("Your coffee is paused",`<p>You're paused for ${weeks===1?"one week":"two weeks"}, until ${fmtDate(resumesAt)}. Nothing will be charged or roasted for you until then, and it restarts on its own.</p><p>Changed your mind? Use "Resume now" on your subscription page.</p>${back}`);
+    return pausePage("Your coffee is paused",`<p>You're paused for ${weeks} ${weeks===1?"week":"weeks"}, until ${fmtDate(resumesAt)}. Nothing will be charged or roasted for you until then, and it restarts on its own.</p><p>Changed your mind? Use "Resume now" on your subscription page.</p>${back}`);
   }
   return pausePage("Not found","<p><a href=\"/pause\">Go to the pause page</a>.</p>",404);
 }
