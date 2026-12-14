@@ -219,7 +219,7 @@ async function handlePause(request, env, url) {
   const form = request.method==="POST" ? await request.formData() : null;
 
   if (url.pathname==="/pause" && request.method==="GET") {
-    return pausePage("Pause your coffee",`<p>Heading out of town? Pause your subscription for one to four weeks. Enter the email you used at checkout and we'll send you a secure link.</p>
+    return pausePage("Pause your coffee",`<p>Heading out of town? Need a little break from your coffee deliveries? Pause your subscription for up to four weeks, and we'll automatically resume when your pause ends.</p><p>Enter the email you used at checkout, and we'll send you a secure link.</p>
 <form method="post" action="/pause/request"><input type="email" name="email" required autocomplete="email" placeholder="you@example.com" maxlength="200"><button type="submit">Email me a link</button></form>
 <p class="muted">To cancel or update your card, use <a href="https://billing.stripe.com/p/login/4gM5kD4gGbhQg9wfeJdwc00">Manage subscription</a>.</p>`);
   }
