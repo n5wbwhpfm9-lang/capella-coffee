@@ -66,7 +66,7 @@ function giftDate(first,index,cadence){
 }
 async function saveGift(env,event,session){
  const m=session.metadata,n=Number(m.gift_count),quantity=Number(m.quantity),oz=m.bag_size==="0.5"?8:16;
- if(!Number.isInteger(n)||n<1||n>24||![1,2].includes(quantity)||!["monthly","biweekly","weekly"].includes(m.gift_cadence))throw Error("Invalid gift metadata");
+ if(!Number.isInteger(n)||n<1||n>24||(!Number.isInteger(quantity)||quantity<1||quantity>20)||!["monthly","biweekly","weekly"].includes(m.gift_cadence))throw Error("Invalid gift metadata");
  const earliest=nextRoastFriday(event.created),first=m.gift_start&&m.gift_start>earliest?m.gift_start:earliest,id="gift_"+session.id;
  const prior=await env.DB.prepare("SELECT id FROM orders WHERE id=?").bind(id+"_1").first();
  if(!prior){
@@ -155,7 +155,7 @@ export default {
     try {await processStripeEvent(JSON.parse(raw),env);return new Response("ok",{status:200})}
     catch(e){console.error("Stripe webhook processing failed",e);return new Response("Processing failed",{status:500})}
   }
-  if(url.pathname==="/gift-ready"&&request.method==="GET")return json({ready:true,version:2});
+  if(url.pathname==="/gift-ready"&&request.method==="GET")return json({ready:true,version:2,max_quantity:20});
   if(url.pathname!=="/checkout"||request.method!=="POST") return json({error:"Not found"},404);
   if(request.headers.get("Origin")!==SITE) return json({error:"Origin not allowed"},403);
   if(!env.STRIPE_SECRET_KEY) return json({error:"Checkout is not configured"},503);
@@ -164,7 +164,7 @@ export default {
   const size=String(input.size),frequency=String(input.frequency),delivery=String(input.delivery);
   const roastPreference=["Light","Medium","Dark"].includes(input.roast_preference)?input.roast_preference:"Light";
   const quantity=Number(input.quantity||1);
-  if(!Number.isInteger(quantity)||quantity<1||quantity>2)return json({error:"Invalid bag quantity"},400);
+  if(!Number.isInteger(quantity)||quantity<1||quantity>20)return json({error:"Invalid bag quantity"},400);
   const price=PRICES[size]?.[frequency];
   if(!price||!["shipping","pickup"].includes(delivery))return json({error:"Invalid purchase selection"},400);
   const months=Number(input.gift_months||0),cadence=input.gift_cadence;
