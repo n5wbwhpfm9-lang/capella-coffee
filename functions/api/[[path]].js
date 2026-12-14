@@ -68,6 +68,48 @@ async function ensureRecurring(db){
  }
 }
 
+
+// Upcoming Stripe subscription renewals. Subscription orders are only written to D1 when Stripe
+// charges the renewal (invoice.paid in the checkout Worker), so future deliveries are projected
+// here from Stripe. Needs a STRIPE_SECRET_KEY secret on this Pages project (a restricted key
+// with read access to Subscriptions and Customers is enough).
+const SUB_PRICE_OZ={price_1Ub9RvDaBLaitTQvbwSj5Jrg:8,price_1Ub9RuDaBLaitTQvtirxmCMZ:8,price_1Ub9RuDaBLaitTQvKOmTfxKZ:8,price_1Ub9RvDaBLaitTQvKAOJKqjd:16,price_1Ub9RuDaBLaitTQvxveuHpu2:16,price_1Ub9RvDaBLaitTQv3KPPCcmm:16};
+const CHURCH_PRICE="price_1UbT8XDaBLaitTQvJebMg5wr";
+async function scheduledSubscriptions(env,db,window){
+ if(!env.STRIPE_SECRET_KEY)return {scheduled:[],paused:[],note:"Add a STRIPE_SECRET_KEY secret to show upcoming subscription renewals."};
+ const subs=[];let after="";
+ for(let page=0;page<5;page++){
+  const res=await fetch("https://api.stripe.com/v1/subscriptions?status=active&limit=100&expand[]=data.customer"+(after?"&starting_after="+after:""),{headers:{Authorization:"Bearer "+env.STRIPE_SECRET_KEY}});
+  const data=await res.json();if(!res.ok)throw Error("Stripe: "+(data.error?.message||res.status));
+  subs.push(...data.data);if(!data.has_more||!data.data.length)break;after=data.data.at(-1).id;
+ }
+ const horizon=new Date(window+"T12:00:00Z");horizon.setUTCDate(horizon.getUTCDate()+42);const until=horizon.toISOString().slice(0,10);
+ const {results:existing}=await db.prepare("SELECT stripe_subscription_id,roast_window_date FROM orders WHERE stripe_subscription_id IS NOT NULL AND roast_window_date>?").bind(window).all();
+ const have=new Set(existing.map(o=>o.stripe_subscription_id+"|"+o.roast_window_date));
+ const scheduled=[],paused=[];
+ for(const sub of subs){
+  const items=sub.items?.data||[];let one=0,half=0;
+  for(const it of items){const id=it.price?.id;if(id===CHURCH_PRICE)one+=3*(it.quantity||1);else if(SUB_PRICE_OZ[id]===16)one+=it.quantity||1;else if(SUB_PRICE_OZ[id]===8)half+=it.quantity||1}
+  if(!one&&!half)continue;
+  const coffee=items.find(it=>it.price?.recurring)||items[0];const rec=coffee?.price?.recurring||{interval:"week",interval_count:1};
+  const c=typeof sub.customer==="object"?sub.customer:{};
+  const resumes=sub.pause_collection?.resumes_at||0;
+  if(sub.pause_collection)paused.push({customer_name:c.name,customer_email:c.email,resumes_on:resumes?new Date(resumes*1000).toLocaleDateString("en-US",{timeZone:"America/Los_Angeles",month:"short",day:"numeric"}):"further notice"});
+  let t=sub.current_period_end||coffee?.current_period_end;if(!t)continue;
+  for(let i=0;i<12;i++){
+   const friday=nextFriday(new Date(t*1000));
+   if(friday>until)break;
+   const skipped=sub.pause_collection&&(!resumes||t<resumes);
+   if(!skipped&&friday>window&&!have.has(sub.id+"|"+friday)){
+    scheduled.push({id:"sched_"+sub.id+"_"+friday,scheduled:true,stripe_subscription_id:sub.id,source:"stripe",status:"scheduled",fulfillment_status:"pending",customer_name:c.name||null,customer_email:c.email||null,customer_phone:sub.metadata?.contact_phone||c.phone||null,delivery_method:items.some(it=>it.price?.id===CHURCH_PRICE)?"pickup":(sub.metadata?.delivery||"pickup"),special_request:"Roast: "+(sub.metadata?.roast_preference||"Light")+(sub.metadata?.special_request?" · "+sub.metadata.special_request:""),roast_window_date:friday,one_pound_bags:one,half_pound_bags:half});
+   }
+   const d=new Date(t*1000);
+   if(rec.interval==="month")d.setUTCMonth(d.getUTCMonth()+(rec.interval_count||1));else d.setUTCDate(d.getUTCDate()+(rec.interval==="day"?1:7)*(rec.interval_count||1));
+   t=Math.floor(d.getTime()/1000);
+  }
+ }
+ return {scheduled,paused,note:""};
+}
 // Test email preview uses the same HTML markup as the checkout Worker template.
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 async function sendTestEmail(env,recipient){
@@ -216,8 +258,10 @@ async function handle(request,env,path){
   const outstanding=orders.filter(o=>o.roast_window_date<window);
   const pending=currentOrders.filter(o=>o.roast_window_date===window&&o.fulfillment_status!=="shipped"&&o.fulfillment_status!=="picked_up"&&o.status!=="cancelled"&&o.status!=="refunded"&&(o.status==="paid"||o.source==="manual"));
   const one=pending.reduce((n,o)=>n+o.one_pound_bags,0),half=pending.reduce((n,o)=>n+o.half_pound_bags,0);
-  const {results:plans}=await db.prepare("SELECT * FROM recurring_custom_orders WHERE active=1 ORDER BY customer_name").all();
-  return reply({window,summary:{one_pound_bags:one,half_pound_bags:half,total_bags:one+half,total_roasted_pounds:one+half/2},orders:currentOrders,outstanding,upcoming,completed,shipping,plans});
+  let subs={scheduled:[],paused:[],note:""};
+  try{subs=await scheduledSubscriptions(env,db,window)}catch(e){console.error("Subscription schedule failed",e);subs.note="Couldn't load upcoming subscription renewals from Stripe."}
+  const upcomingAll=[...upcoming,...subs.scheduled].sort((a,b)=>a.roast_window_date<b.roast_window_date?-1:a.roast_window_date>b.roast_window_date?1:0);
+  return reply({window,summary:{one_pound_bags:one,half_pound_bags:half,total_bags:one+half,total_roasted_pounds:one+half/2},orders:currentOrders,outstanding,upcoming:upcomingAll,completed,shipping,plans:[],paused:subs.paused,subscriptionsNote:subs.note});
  }
  if(request.method==="POST"&&path==="orders"){
   const x=await request.json();

@@ -27,3 +27,9 @@ Cloudflare Pages Functions must be built from the repo's root `functions/` folde
 - Custom Stripe automatic billing is **not yet implemented**. Selecting Stripe for a manual recurring order tracks billing preference only, and does not charge cards.
 - Recurring subscription invoices and shipping/pickup details must be separately verified before production.
 - Protect all routes; public `pages.dev` addresses can still serve static HTML but cannot retrieve order data without a valid Access JWT.
+
+## Upcoming subscription renewals
+Subscription orders are only written to D1 when Stripe charges the renewal, so the dashboard asks Stripe for upcoming renewals (next 6 weeks) and lists them under Upcoming orders as "Scheduled". Add a `STRIPE_SECRET_KEY` secret to capella-admin (a restricted key with read access to Subscriptions and Customers is enough). Without it, Upcoming orders shows only orders already in D1.
+
+## Subscriber pause
+Subscribers can pause for 1 or 2 weeks at `<checkout worker URL>/pause` (served by `cloudflare-checkout-worker.js`). Renewals during a pause are voided in Stripe, so they never become orders; paused subscribers are listed under Upcoming orders.
