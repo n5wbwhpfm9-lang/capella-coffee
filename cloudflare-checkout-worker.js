@@ -85,6 +85,16 @@ async function saveGift(env,event,session){
 }
 
 async function processStripeEvent(event,env) {
+  if(event.type==="checkout.session.completed"){
+    const session=event.data.object;
+    const raw=session.custom_fields?.find(field=>field.key==="order_phone")?.text?.value;
+    const phone=String(raw||"").trim().slice(0,32);
+    const key=session.subscription?.id||session.subscription||session.id;
+    if(phone && key && session.payment_status==="paid"){
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS checkout_contacts (checkout_id TEXT PRIMARY KEY, phone TEXT NOT NULL)").run();
+      await env.DB.prepare("INSERT OR IGNORE INTO checkout_contacts(checkout_id,phone) VALUES (?,?)").bind(key,phone).run();
+    }
+  }
   if (event.type==="checkout.session.completed" && event.data.object.mode==="payment") {
     const session=event.data.object;
     if (session.payment_status!=="paid") return;
@@ -181,6 +191,12 @@ export default {
   params.set("success_url",SHOP+"?checkout=success");
   params.set("cancel_url",SHOP+"?checkout=cancelled");
   params.set("allow_promotion_codes","true");
+  params.set("custom_fields[1][key]","order_phone");
+  params.set("custom_fields[1][label][type]","custom");
+  params.set("custom_fields[1][label][custom]","Phone for order questions or pickup");
+  params.set("custom_fields[1][type]","text");
+  params.set("custom_fields[1][optional]","true");
+  params.set("custom_fields[1][text][maximum_length]","32");
   params.set("custom_fields[0][key]","special_request");
   params.set("custom_fields[0][label][type]","custom");
   params.set("custom_fields[0][label][custom]","Special requests (optional)");
